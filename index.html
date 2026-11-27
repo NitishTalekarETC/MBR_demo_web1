@@ -1,0 +1,2323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MBR Water Quality &amp; Membrane Health Monitor</title>
+  <!-- Load MQTT.js safely over CDN; dashboard and presentation cases work offline if unreachable -->
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js" defer></script>
+  <style>
+    /* =========================================================================
+       1. SPEEDTEST-INSPIRED MIDNIGHT INSTRUMENTATION DESIGN TOKENS
+       ========================================================================= */
+    :root {
+      --bg-canvas: #141526;
+      --bg-header: #0F101E;
+      --border-header: #262942;
+
+      --bg-panel: #1B1D31;
+      --bg-inset: #151729;
+      --bg-control: #111322;
+      --border-panel: #2C2F4C;
+      --border-subtle: #242742;
+
+      /* Signature Speedtest Accents */
+      --accent-turquoise: #2DE5D1;
+      --accent-cyan: #1CBFFF;
+      --accent-violet: #A87FFB;
+      --accent-amber: #FFB547;
+      --accent-coral: #FF4D6D;
+
+      /* Tinted Status Surfaces (Flat & Crisp) */
+      --bg-normal-tint: rgba(45, 229, 209, 0.10);
+      --border-normal-tint: rgba(45, 229, 209, 0.36);
+
+      --bg-warning-tint: rgba(255, 181, 71, 0.11);
+      --border-warning-tint: rgba(255, 181, 71, 0.38);
+
+      --bg-critical-tint: rgba(255, 77, 109, 0.12);
+      --border-critical-tint: rgba(255, 77, 109, 0.42);
+
+      --bg-violet-tint: rgba(168, 127, 251, 0.12);
+      --border-violet-tint: rgba(168, 127, 251, 0.38);
+
+      --bg-standby-tint: rgba(145, 147, 168, 0.10);
+      --border-standby-tint: rgba(145, 147, 168, 0.30);
+
+      /* Text Hierarchy */
+      --text-primary: #F4F6FA;
+      --text-secondary: #C5C8DC;
+      --text-muted: #9193A8;
+      --track-bg: #262942;
+
+      --radius: 10px;
+      --radius-sm: 6px;
+      --font-sans: "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+      --font-mono: "JetBrains Mono", "Consolas", "SFMono-Regular", Menlo, Monaco, "Liberation Mono", monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      max-width: 100%;
+      overflow-x: hidden;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background-color: var(--bg-canvas);
+      color: var(--text-primary);
+      line-height: 1.45;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .mono {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .tabular {
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* =========================================================================
+       2. TOP HEADER BAR
+       ========================================================================= */
+    .topbar {
+      background-color: var(--bg-header);
+      border-bottom: 1px solid var(--border-header);
+      padding: 13px 24px;
+    }
+
+    .topbar-inner {
+      max-width: 1320px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 13px;
+      min-width: 0;
+    }
+
+    .brand-mark {
+      width: 38px;
+      height: 38px;
+      border-radius: 8px;
+      background-color: var(--bg-panel);
+      border: 1px solid var(--border-panel);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      font-size: 1.05rem;
+      font-weight: 700;
+      color: var(--text-primary);
+      letter-spacing: 0.01em;
+      line-height: 1.25;
+    }
+
+    .brand-subtitle {
+      font-size: 0.77rem;
+      color: var(--text-muted);
+      letter-spacing: 0.02em;
+      margin-top: 2px;
+    }
+
+    .header-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    /* Live Cloud MQTT Status Pill */
+    .mqtt-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 12px;
+      border-radius: var(--radius-sm);
+      background-color: var(--bg-panel);
+      border: 1px solid var(--border-panel);
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    .mqtt-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background-color: var(--text-muted);
+      flex-shrink: 0;
+    }
+
+    .mqtt-dot.connected { background-color: var(--accent-turquoise); }
+    .mqtt-dot.connecting { background-color: var(--accent-amber); }
+    .mqtt-dot.disconnected { background-color: var(--accent-coral); }
+    .mqtt-dot.standby { background-color: var(--accent-violet); }
+
+    .btn-config-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 7px 13px;
+      border-radius: var(--radius-sm);
+      background-color: var(--bg-panel);
+      border: 1px solid var(--border-panel);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 0.78rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+
+    .btn-config-toggle:hover {
+      border-color: var(--accent-cyan);
+      color: var(--accent-cyan);
+    }
+
+    .btn-config-toggle.open {
+      background-color: var(--bg-violet-tint);
+      border-color: var(--border-violet-tint);
+      color: var(--accent-violet);
+    }
+
+    /* =========================================================================
+       3. MAIN WORKSPACE CONTAINER
+       ========================================================================= */
+    .workspace {
+      max-width: 1320px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 16px 24px 24px;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    /* =========================================================================
+       4. COLLAPSIBLE MQTT CONFIGURATION DRAWER (HIDDEN BY DEFAULT)
+       ========================================================================= */
+    .mqtt-drawer {
+      display: none;
+      background-color: var(--bg-panel);
+      border: 1px solid var(--border-panel);
+      border-left: 3px solid var(--accent-violet);
+      border-radius: var(--radius);
+      padding: 14px 18px;
+    }
+
+    .mqtt-drawer.visible {
+      display: block;
+    }
+
+    .drawer-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 10px;
+      margin-bottom: 12px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .drawer-title {
+      font-size: 0.76rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--accent-violet);
+    }
+
+    .drawer-feedback {
+      font-size: 0.76rem;
+      color: var(--text-muted);
+      font-weight: 500;
+    }
+
+    .drawer-feedback.ok { color: var(--accent-turquoise); }
+    .drawer-feedback.err { color: var(--accent-coral); }
+    .drawer-feedback.warn { color: var(--accent-amber); }
+
+    .mqtt-form {
+      display: grid;
+      grid-template-columns: 2.2fr 1.5fr 1.1fr auto;
+      gap: 10px;
+      align-items: end;
+    }
+
+    .field-box {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      min-width: 0;
+    }
+
+    .field-label {
+      font-size: 0.71rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+    }
+
+    .field-input {
+      width: 100%;
+      padding: 8px 11px;
+      border-radius: var(--radius-sm);
+      background-color: var(--bg-control);
+      border: 1px solid var(--border-panel);
+      color: var(--text-primary);
+      font-family: var(--font-mono);
+      font-size: 0.79rem;
+      outline: none;
+      transition: border-color 0.15s ease;
+    }
+
+    .field-input:focus {
+      border-color: var(--accent-cyan);
+    }
+
+    .drawer-btns {
+      display: flex;
+      gap: 8px;
+    }
+
+    .btn-primary,
+    .btn-ghost {
+      padding: 8px 14px;
+      border-radius: var(--radius-sm);
+      font-family: var(--font-sans);
+      font-size: 0.78rem;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      border: 1px solid transparent;
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+
+    .btn-primary {
+      background-color: var(--accent-cyan);
+      color: #0B1020;
+      border-color: var(--accent-cyan);
+    }
+
+    .btn-primary:hover {
+      background-color: var(--accent-turquoise);
+      border-color: var(--accent-turquoise);
+    }
+
+    .btn-ghost {
+      background-color: var(--bg-control);
+      color: var(--text-secondary);
+      border-color: var(--border-panel);
+    }
+
+    .btn-ghost:hover {
+      border-color: var(--text-muted);
+      color: var(--text-primary);
+    }
+
+    /* =========================================================================
+       5. TELEMETRY SCENARIO SELECTOR STRIP
+       ========================================================================= */
+    .scenario-bar {
+      background-color: var(--bg-panel);
+      border: 1px solid var(--border-panel);
+      border-radius: var(--radius);
+      padding: 10px 14px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .scenario-left {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .scenario-label {
+      font-size: 0.73rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+
+    .segmented-group {
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      padding: 4px;
+      background-color: var(--bg-control);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+    }
+
+    .seg-btn {
+      padding: 7px 12px;
+      border-radius: 5px;
+      border: 1px solid transparent;
+      background-color: transparent;
+      color: var(--text-muted);
+      font-family: var(--font-sans);
+      font-size: 0.77rem;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .seg-btn:hover {
+      color: var(--text-primary);
+      background-color: rgba(255, 255, 255, 0.04);
+    }
+
+    .seg-btn.active-normal {
+      background-color: var(--bg-normal-tint);
+      border-color: var(--border-normal-tint);
+      color: var(--accent-turquoise);
+    }
+
+    .seg-btn.active-warning {
+      background-color: var(--bg-warning-tint);
+      border-color: var(--border-warning-tint);
+      color: var(--accent-amber);
+    }
+
+    .seg-btn.active-critical {
+      background-color: var(--bg-critical-tint);
+      border-color: var(--border-critical-tint);
+      color: var(--accent-coral);
+    }
+
+    .seg-btn.active-mqtt {
+      background-color: var(--bg-violet-tint);
+      border-color: var(--border-violet-tint);
+      color: var(--accent-violet);
+    }
+
+    .btn-sample {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 7px 13px;
+      border-radius: var(--radius-sm);
+      background-color: var(--bg-control);
+      border: 1px solid var(--border-panel);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 0.77rem;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+    }
+
+    .btn-sample:hover:not(:disabled) {
+      border-color: var(--accent-turquoise);
+      color: var(--accent-turquoise);
+    }
+
+    .btn-sample:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    /* =========================================================================
+       6. TOP OPERATIONAL ALERT STATUS BANNER
+       ========================================================================= */
+    .alert-banner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 11px 16px;
+      border-radius: var(--radius);
+      background-color: var(--bg-panel);
+      border: 1px solid var(--border-panel);
+      border-left: 5px solid var(--text-muted);
+      transition: background-color 0.2s ease, border-color 0.2s ease;
+    }
+
+    .alert-banner.normal {
+      background-color: var(--bg-normal-tint);
+      border-color: var(--border-normal-tint);
+      border-left-color: var(--accent-turquoise);
+    }
+
+    .alert-banner.warning {
+      background-color: var(--bg-warning-tint);
+      border-color: var(--border-warning-tint);
+      border-left-color: var(--accent-amber);
+    }
+
+    .alert-banner.critical {
+      background-color: var(--bg-critical-tint);
+      border-color: var(--border-critical-tint);
+      border-left-color: var(--accent-coral);
+    }
+
+    .alert-banner.standby {
+      background-color: var(--bg-standby-tint);
+      border-color: var(--border-standby-tint);
+      border-left-color: var(--text-muted);
+    }
+
+    .alert-left {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      min-width: 0;
+    }
+
+    .alert-pill {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      padding: 3px 9px;
+      border-radius: 4px;
+      border: 1px solid currentColor;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .alert-banner.normal .alert-pill { color: var(--accent-turquoise); }
+    .alert-banner.warning .alert-pill { color: var(--accent-amber); }
+    .alert-banner.critical .alert-pill { color: var(--accent-coral); }
+    .alert-banner.standby .alert-pill { color: var(--text-muted); }
+
+    .alert-text {
+      font-size: 0.86rem;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .alert-time {
+      font-size: 0.76rem;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    /* =========================================================================
+       7. MAIN TWO-COLUMN RESPONSIVE GRID
+       ========================================================================= */
+    .main-grid {
+      display: grid;
+      grid-template-columns: minmax(340px, 37.5%) 1fr;
+      gap: 16px;
+      align-items: stretch;
+    }
+
+    .panel {
+      background-color: var(--bg-panel);
+      border: 1px solid var(--border-panel);
+      border-radius: var(--radius);
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 12px;
+      margin-bottom: 14px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .panel-title {
+      font-size: 0.78rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.09em;
+      color: var(--text-secondary);
+    }
+
+    .panel-tag {
+      font-family: var(--font-mono);
+      font-size: 0.71rem;
+      font-weight: 600;
+      color: var(--accent-violet);
+      background-color: var(--bg-violet-tint);
+      border: 1px solid var(--border-violet-tint);
+      border-radius: 4px;
+      padding: 2px 8px;
+    }
+
+    /* =========================================================================
+       8. LEFT COLUMN: SPEEDTEST-STYLE 250-DEGREE MEMBRANE HEALTH GAUGE
+       ========================================================================= */
+    .gauge-stage {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 4px 0 8px;
+    }
+
+    .gauge-svg {
+      width: 100%;
+      max-width: 312px;
+      height: auto;
+      display: block;
+    }
+
+    .gauge-arc-active {
+      transition: stroke-dashoffset 0.55s cubic-bezier(0.22, 1, 0.36, 1), stroke 0.25s ease;
+    }
+
+    .gauge-readout {
+      font-family: var(--font-mono);
+      font-size: 46px;
+      font-weight: 700;
+      fill: var(--text-primary);
+      text-anchor: middle;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .gauge-label {
+      font-family: var(--font-sans);
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      fill: var(--text-muted);
+      text-anchor: middle;
+    }
+
+    .gauge-tick-text {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      fill: var(--text-muted);
+      text-anchor: middle;
+      dominant-baseline: middle;
+    }
+
+    /* 3 Compact AI Metric Sub-Boxes */
+    .ai-metrics-row {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      margin-top: 2px;
+    }
+
+    .ai-box {
+      background-color: var(--bg-inset);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 10px 11px;
+      min-width: 0;
+    }
+
+    .ai-box-label {
+      font-size: 0.68rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+      margin-bottom: 4px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .ai-box-val {
+      font-size: 0.92rem;
+      font-weight: 700;
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .ai-box-val.normal { color: var(--accent-turquoise); }
+    .ai-box-val.warning { color: var(--accent-amber); }
+    .ai-box-val.critical { color: var(--accent-coral); }
+    .ai-box-val.violet { color: var(--accent-violet); }
+    .ai-box-val.standby { color: var(--text-muted); }
+
+    /* Membrane Health Color Guide */
+    .legend-sep {
+      border: 0;
+      border-top: 1px solid var(--border-subtle);
+      margin: 16px 0 12px;
+    }
+
+    .legend-title {
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-muted);
+      margin-bottom: 9px;
+    }
+
+    .legend-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: auto;
+    }
+
+    .legend-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 11px;
+      border-radius: 8px;
+      background-color: var(--bg-inset);
+      border: 1px solid var(--border-subtle);
+      transition: background-color 0.2s ease, border-color 0.2s ease;
+    }
+
+    .legend-row.active-normal {
+      background-color: var(--bg-normal-tint);
+      border-color: var(--border-normal-tint);
+    }
+
+    .legend-row.active-warning {
+      background-color: var(--bg-warning-tint);
+      border-color: var(--border-warning-tint);
+    }
+
+    .legend-row.active-critical {
+      background-color: var(--bg-critical-tint);
+      border-color: var(--border-critical-tint);
+    }
+
+    .legend-main {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .legend-swatch {
+      width: 10px;
+      height: 10px;
+      border-radius: 3px;
+      margin-top: 4px;
+      flex-shrink: 0;
+    }
+
+    .legend-info {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      min-width: 0;
+    }
+
+    .legend-top-line {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 6px;
+      font-size: 0.79rem;
+    }
+
+    .legend-range {
+      font-family: var(--font-mono);
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+
+    .legend-tier {
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    .legend-sub {
+      font-size: 0.73rem;
+      color: var(--text-muted);
+    }
+
+    .active-tag {
+      display: none;
+      font-family: var(--font-mono);
+      font-size: 0.65rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      padding: 2px 7px;
+      border-radius: 4px;
+      border: 1px solid currentColor;
+      flex-shrink: 0;
+    }
+
+    .legend-row.active-normal .active-tag {
+      display: inline-block;
+      color: var(--accent-turquoise);
+    }
+
+    .legend-row.active-warning .active-tag {
+      display: inline-block;
+      color: var(--accent-amber);
+    }
+
+    .legend-row.active-critical .active-tag {
+      display: inline-block;
+      color: var(--accent-coral);
+    }
+
+    /* =========================================================================
+       9. RIGHT COLUMN: BALANCED 2x3 PROCESS TELEMETRY & TREND GRID
+       ========================================================================= */
+    .sensor-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 14px;
+      flex: 1;
+    }
+
+    .sensor-card {
+      background-color: var(--bg-panel);
+      border: 1px solid var(--border-panel);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .card-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .card-title {
+      font-size: 0.88rem;
+      font-weight: 700;
+      color: var(--text-primary);
+      letter-spacing: 0.01em;
+    }
+
+    .card-pin {
+      font-family: var(--font-mono);
+      font-size: 0.71rem;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    .status-badge {
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      padding: 3px 8px;
+      border-radius: 4px;
+      border: 1px solid var(--border-standby-tint);
+      background-color: var(--bg-standby-tint);
+      color: var(--text-muted);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .status-badge.optimal {
+      background-color: var(--bg-normal-tint);
+      border-color: var(--border-normal-tint);
+      color: var(--accent-turquoise);
+    }
+
+    .status-badge.elevated {
+      background-color: var(--bg-warning-tint);
+      border-color: var(--border-warning-tint);
+      color: var(--accent-amber);
+    }
+
+    .status-badge.alert {
+      background-color: var(--bg-critical-tint);
+      border-color: var(--border-critical-tint);
+      color: var(--accent-coral);
+    }
+
+    .status-badge.violet {
+      background-color: var(--bg-violet-tint);
+      border-color: var(--border-violet-tint);
+      color: var(--accent-violet);
+    }
+
+    .card-value-row {
+      display: flex;
+      align-items: baseline;
+      gap: 7px;
+    }
+
+    .card-value {
+      font-family: var(--font-mono);
+      font-size: 2.05rem;
+      font-weight: 700;
+      color: var(--text-primary);
+      letter-spacing: -0.02em;
+      line-height: 1.05;
+    }
+
+    .card-unit {
+      font-size: 0.86rem;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    .bar-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .bar-track {
+      width: 100%;
+      height: 7px;
+      background-color: var(--track-bg);
+      border-radius: 4px;
+      overflow: hidden;
+    }
+
+    .bar-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 4px;
+      background-color: var(--accent-cyan);
+      transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.25s ease;
+    }
+
+    .bar-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.72rem;
+      color: var(--text-muted);
+      gap: 8px;
+    }
+
+    /* 6th Card: Health Trend Sparkline */
+    .trend-canvas-box {
+      background-color: var(--bg-inset);
+      border: 1px solid var(--border-subtle);
+      border-radius: 7px;
+      padding: 8px 10px 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .trend-svg {
+      width: 100%;
+      height: 82px;
+      display: block;
+      overflow: visible;
+    }
+
+    .trend-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.72rem;
+      color: var(--text-muted);
+      gap: 8px;
+    }
+
+    .trend-stat-val {
+      color: var(--text-secondary);
+      font-weight: 600;
+    }
+
+    /* =========================================================================
+       10. BOTTOM TELEMETRY FOOTER BAR
+       ========================================================================= */
+    .footer-bar {
+      background-color: var(--bg-panel);
+      border: 1px solid var(--border-panel);
+      border-radius: var(--radius);
+      padding: 11px 18px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 22px;
+      font-size: 0.75rem;
+    }
+
+    .footer-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 20px;
+    }
+
+    .meta-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .meta-key {
+      font-size: 0.69rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+    }
+
+    .meta-val {
+      font-family: var(--font-mono);
+      font-weight: 600;
+      color: var(--text-secondary);
+      word-break: break-all;
+    }
+
+    /* =========================================================================
+       11. RESPONSIVE BREAKPOINTS (TABLET & MOBILE)
+       ========================================================================= */
+    @media (max-width: 1080px) {
+      .main-grid {
+        grid-template-columns: 1fr;
+      }
+      .mqtt-form {
+        grid-template-columns: repeat(2, 1fr);
+      }
+      .drawer-btns {
+        grid-column: span 2;
+      }
+      .gauge-svg {
+        max-width: 286px;
+      }
+    }
+
+    @media (max-width: 680px) {
+      .topbar {
+        padding: 12px 14px;
+      }
+      .workspace {
+        padding: 12px 14px 20px;
+      }
+      .mqtt-form {
+        grid-template-columns: 1fr;
+      }
+      .drawer-btns {
+        grid-column: span 1;
+      }
+      .sensor-grid {
+        grid-template-columns: 1fr;
+      }
+      .ai-metrics-row {
+        grid-template-columns: 1fr;
+      }
+      .segmented-group {
+        width: 100%;
+      }
+      .seg-btn {
+        flex: 1 1 calc(50% - 4px);
+        text-align: center;
+      }
+      .btn-sample {
+        width: 100%;
+        justify-content: center;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- =========================================================================
+       1. TOP HEADER BAR
+       ========================================================================= -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand-group">
+        <div class="brand-mark" aria-hidden="true">
+          <!-- Minimalist Speedtest-style instrumentation gauge icon -->
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4.93 17.66A9 9 0 1 1 19.07 17.66" stroke="#2DE5D1"></path>
+            <path d="M12 13L16.5 8.5" stroke="#1CBFFF"></path>
+            <circle cx="12" cy="13" r="1.6" fill="#F4F6FA" stroke="none"></circle>
+          </svg>
+        </div>
+        <div>
+          <h1 class="brand-title">MBR Water Quality &amp; Membrane Health Monitor</h1>
+          <div class="brand-subtitle">Random Forest Fouling Prediction &bull; ESP32 Telemetry</div>
+        </div>
+      </div>
+
+      <div class="header-controls">
+        <div class="mqtt-pill" role="status" aria-live="polite">
+          <span id="mqttDot" class="mqtt-dot standby"></span>
+          <span>MQTT: <span id="mqttStatusLabel" class="mono">Standby</span></span>
+        </div>
+
+        <button type="button" id="btnMqttConfig" class="btn-config-toggle" aria-expanded="false" aria-controls="mqttDrawer">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="4" y1="6" x2="20" y2="6"></line>
+            <line x1="4" y1="12" x2="20" y2="12"></line>
+            <line x1="4" y1="18" x2="20" y2="18"></line>
+            <circle cx="9" cy="6" r="2" fill="#1B1D31"></circle>
+            <circle cx="15" cy="12" r="2" fill="#1B1D31"></circle>
+            <circle cx="10" cy="18" r="2" fill="#1B1D31"></circle>
+          </svg>
+          MQTT Config
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- =========================================================================
+       MAIN CONSOLE WORKSPACE
+       ========================================================================= -->
+  <main class="workspace">
+
+    <!-- 2. COLLAPSIBLE CLOUD MQTT CONFIGURATION BAR (HIDDEN BY DEFAULT) -->
+    <section id="mqttDrawer" class="mqtt-drawer" aria-label="Cloud MQTT Configuration">
+      <div class="drawer-head">
+        <span class="drawer-title">Cloud MQTT WebSocket Configuration</span>
+        <span id="mqttFeedback" class="drawer-feedback">Settings persist automatically in browser localStorage.</span>
+      </div>
+      <form id="mqttForm" class="mqtt-form" autocomplete="off">
+        <div class="field-box">
+          <label class="field-label" for="inputBroker">WebSocket Broker URL</label>
+          <input id="inputBroker" class="field-input" type="text" placeholder="wss://broker.emqx.io:8084/mqtt" required>
+        </div>
+        <div class="field-box">
+          <label class="field-label" for="inputTopic">Telemetry Topic</label>
+          <input id="inputTopic" class="field-input" type="text" placeholder="mbr/etp/telemetry" required>
+        </div>
+        <div class="field-box">
+          <label class="field-label" for="inputClientId">Client ID (Optional)</label>
+          <input id="inputClientId" class="field-input" type="text" placeholder="Auto-generated">
+        </div>
+        <div class="drawer-btns">
+          <button type="submit" id="btnConnectMqtt" class="btn-primary">Connect Live MQTT</button>
+          <button type="button" id="btnDisconnectMqtt" class="btn-ghost">Disconnect</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- 3. TELEMETRY SCENARIO SELECTOR STRIP -->
+    <section class="scenario-bar" aria-label="Telemetry Source and Condition Selector">
+      <div class="scenario-left">
+        <span class="scenario-label">Telemetry Source / Condition View:</span>
+        <div class="segmented-group" role="tablist" aria-label="Telemetry Conditions">
+          <button type="button" id="btnCaseNormal" class="seg-btn active-normal" data-mode="normal" role="tab" aria-selected="true">Case 1: Normal (Healthy)</button>
+          <button type="button" id="btnCaseWarning" class="seg-btn" data-mode="warning" role="tab" aria-selected="false">Case 2: Warning (Early Fouling)</button>
+          <button type="button" id="btnCaseCritical" class="seg-btn" data-mode="critical" role="tab" aria-selected="false">Case 3: Critical (Fouled)</button>
+          <button type="button" id="btnCaseMqtt" class="seg-btn" data-mode="mqtt" role="tab" aria-selected="false">Live Cloud MQTT</button>
+        </div>
+      </div>
+
+      <button type="button" id="btnNewSample" class="btn-sample" title="Generate an immediate fresh sample">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="23 4 23 10 17 10"></polyline>
+          <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+        </svg>
+        New Sample
+      </button>
+    </section>
+
+    <!-- 4. TOP ALERT STATUS BANNER -->
+    <section id="alertBanner" class="alert-banner normal" role="status" aria-live="polite">
+      <div class="alert-left">
+        <span id="alertPill" class="alert-pill">NORMAL</span>
+        <span id="alertMessage" class="alert-text">MEMBRANE STATUS: NORMAL &mdash; Water quality within compliance limits. Standard filtration operating.</span>
+      </div>
+      <div class="alert-time mono">Updated: <span id="bannerTime">--:--:--</span></div>
+    </section>
+
+    <!-- 5. MAIN TWO-COLUMN RESPONSIVE GRID -->
+    <div class="main-grid">
+
+      <!-- ===================================================================
+           LEFT COLUMN: SPEEDTEST-INSPIRED MEMBRANE HEALTH INSTRUMENT
+           =================================================================== -->
+      <section class="panel" aria-label="Membrane Filter Health Panel">
+        <div class="panel-head">
+          <h2 class="panel-title">Membrane Filter Health</h2>
+          <span class="panel-tag">Random Forest</span>
+        </div>
+
+        <!-- 250-Degree Calibrated SVG Speedometer Gauge -->
+        <div class="gauge-stage">
+          <svg class="gauge-svg" viewBox="0 0 320 256" role="img" aria-label="Filter Health Score Gauge">
+            <!-- Calibrated scale ticks (0, 25, 50, 75, 100) generated via JS -->
+            <g id="gaugeTicks"></g>
+
+            <!-- Background Track Arc (r=102, center=160,158, 145 deg to 35 deg = 250 deg sweep) -->
+            <path
+              d="M 76.45 216.50 A 102 102 0 1 1 243.55 216.50"
+              fill="none"
+              stroke="#262942"
+              stroke-width="18"
+              stroke-linecap="round"
+            />
+
+            <!-- Animated Active Value Arc (Exact 250 deg arc length = 445.06) -->
+            <path
+              id="gaugeArc"
+              class="gauge-arc-active"
+              d="M 76.45 216.50 A 102 102 0 1 1 243.55 216.50"
+              fill="none"
+              stroke="#2DE5D1"
+              stroke-width="18"
+              stroke-linecap="round"
+              stroke-dasharray="445.06"
+              stroke-dashoffset="445.06"
+            />
+
+            <!-- Subtle Inner Instrument Ring -->
+            <circle cx="160" cy="158" r="76" fill="#151729" stroke="#242742" stroke-width="1.2" />
+
+            <!-- Center Readout -->
+            <text id="gaugePct" x="160" y="166" class="gauge-readout">--%</text>
+            <text id="gaugeSubLabel" x="160" y="190" class="gauge-label">FILTER HEALTH SCORE</text>
+          </svg>
+        </div>
+
+        <!-- Three Compact Inference Sub-Boxes -->
+        <div class="ai-metrics-row">
+          <div class="ai-box">
+            <div class="ai-box-label">Predicted State</div>
+            <div id="valAiState" class="ai-box-val normal">--</div>
+          </div>
+          <div class="ai-box">
+            <div class="ai-box-label">Fouling Risk</div>
+            <div id="valRisk" class="ai-box-val mono normal">--%</div>
+          </div>
+          <div class="ai-box">
+            <div class="ai-box-label">30s Window</div>
+            <div id="valWindow" class="ai-box-val mono violet">Ready 30/30</div>
+          </div>
+        </div>
+
+        <!-- Membrane Health Color Guide -->
+        <hr class="legend-sep">
+        <div class="legend-title">Membrane Health Color Guide</div>
+        <div class="legend-list">
+          <div id="legendNormal" class="legend-row">
+            <div class="legend-main">
+              <span class="legend-swatch" style="background-color: #2DE5D1;"></span>
+              <div class="legend-info">
+                <div class="legend-top-line">
+                  <span class="legend-range">75% &ndash; 100%</span>
+                  <span class="legend-tier">Normal / Healthy</span>
+                </div>
+                <div class="legend-sub">Optimal permeability, no action needed</div>
+              </div>
+            </div>
+            <span class="active-tag">ACTIVE</span>
+          </div>
+
+          <div id="legendWarning" class="legend-row">
+            <div class="legend-main">
+              <span class="legend-swatch" style="background-color: #FFB547;"></span>
+              <div class="legend-info">
+                <div class="legend-top-line">
+                  <span class="legend-range">45% &ndash; 74%</span>
+                  <span class="legend-tier">Warning / Early Fouling</span>
+                </div>
+                <div class="legend-sub">Rising resistance, plan maintenance</div>
+              </div>
+            </div>
+            <span class="active-tag">ACTIVE</span>
+          </div>
+
+          <div id="legendCritical" class="legend-row">
+            <div class="legend-main">
+              <span class="legend-swatch" style="background-color: #FF4D6D;"></span>
+              <div class="legend-info">
+                <div class="legend-top-line">
+                  <span class="legend-range">0% &ndash; 44%</span>
+                  <span class="legend-tier">Critical / Fouled</span>
+                </div>
+                <div class="legend-sub">High fouling risk, clean membrane now</div>
+              </div>
+            </div>
+            <span class="active-tag">ACTIVE</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===================================================================
+           RIGHT COLUMN: BALANCED 2x3 GRID (5 SENSORS + HEALTH TREND CARD)
+           =================================================================== -->
+      <section class="sensor-grid" aria-label="Water Quality Parameters and Health Trend">
+
+        <!-- Card 1: Temperature (0 - 50 C, Optimal 20 - 30 C) -->
+        <article class="sensor-card">
+          <div class="card-top">
+            <div>
+              <div class="card-title">Temperature</div>
+              <div class="card-pin">DS18B20 </div>
+            </div>
+            <span id="badgeTemp" class="status-badge">Standby</span>
+          </div>
+          <div class="card-value-row">
+            <span id="valTemp" class="card-value">--</span>
+            <span class="card-unit">&deg;C</span>
+          </div>
+          <div class="bar-wrap">
+            <div class="bar-track">
+              <div id="barTemp" class="bar-fill"></div>
+            </div>
+            <div class="bar-meta">
+              <span>Optimal: 20&ndash;30 &deg;C</span>
+              <span class="mono">0 &ndash; 50 &deg;C</span>
+            </div>
+          </div>
+        </article>
+
+        <!-- Card 2: pH Level (0 - 14 pH, Optimal 6.5 - 8.5 pH) -->
+        <article class="sensor-card">
+          <div class="card-top">
+            <div>
+              <div class="card-title">pH Level</div>
+              <div class="card-pin">PH-4502C </div>
+            </div>
+            <span id="badgePh" class="status-badge">Standby</span>
+          </div>
+          <div class="card-value-row">
+            <span id="valPh" class="card-value">--</span>
+            <span class="card-unit">pH</span>
+          </div>
+          <div class="bar-wrap">
+            <div class="bar-track">
+              <div id="barPh" class="bar-fill"></div>
+            </div>
+            <div class="bar-meta">
+              <span>Optimal: 6.5&ndash;8.5 pH</span>
+              <span class="mono">0 &ndash; 14 pH</span>
+            </div>
+          </div>
+        </article>
+
+        <!-- Card 3: Conductivity / TDS (0 - 1000 ppm, Optimal < 400 ppm) -->
+        <article class="sensor-card">
+          <div class="card-top">
+            <div>
+              <div class="card-title">Conductivity / TDS</div>
+              <div class="card-pin">Analog TDS </div>
+            </div>
+            <span id="badgeTds" class="status-badge">Standby</span>
+          </div>
+          <div class="card-value-row">
+            <span id="valTds" class="card-value">--</span>
+            <span class="card-unit">ppm</span>
+          </div>
+          <div class="bar-wrap">
+            <div class="bar-track">
+              <div id="barTds" class="bar-fill"></div>
+            </div>
+            <div class="bar-meta">
+              <span>Optimal: &lt; 400 ppm</span>
+              <span class="mono">0 &ndash; 1000 ppm</span>
+            </div>
+          </div>
+        </article>
+
+        <!-- Card 4: Turbidity (0 - 120 NTU, Optimal < 15 NTU) -->
+        <article class="sensor-card">
+          <div class="card-top">
+            <div>
+              <div class="card-title">Turbidity</div>
+              <div class="card-pin">Optical Turbidity </div>
+            </div>
+            <span id="badgeTurb" class="status-badge">Standby</span>
+          </div>
+          <div class="card-value-row">
+            <span id="valTurb" class="card-value">--</span>
+            <span class="card-unit">NTU</span>
+          </div>
+          <div class="bar-wrap">
+            <div class="bar-track">
+              <div id="barTurb" class="bar-fill"></div>
+            </div>
+            <div class="bar-meta">
+              <span>Optimal: &lt; 15 NTU</span>
+              <span class="mono">0 &ndash; 120 NTU</span>
+            </div>
+          </div>
+        </article>
+
+        <!-- Card 5: Post-Filter Flow Rate (0 - 3.0 L/min, Optimal > 1.8 L/min) -->
+        <article class="sensor-card">
+          <div class="card-top">
+            <div>
+              <div class="card-title">Post-Filter Flow Rate</div>
+              <div class="card-pin">YF-S201 PCNT </div>
+            </div>
+            <span id="badgeFlow" class="status-badge">Standby</span>
+          </div>
+          <div class="card-value-row">
+            <span id="valFlow" class="card-value">--</span>
+            <span class="card-unit">L/min</span>
+          </div>
+          <div class="bar-wrap">
+            <div class="bar-track">
+              <div id="barFlow" class="bar-fill"></div>
+            </div>
+            <div class="bar-meta">
+              <span>Optimal: &gt; 1.8 L/min</span>
+              <span class="mono">0.0 &ndash; 3.0 L/min</span>
+            </div>
+          </div>
+        </article>
+
+        <!-- Card 6: Health Trend Sparkline (Last 10 Readings) -->
+        <article class="sensor-card">
+          <div class="card-top">
+            <div>
+              <div class="card-title">Health Trend (Recent Windows)</div>
+              <div class="card-pin">Last 10 Inference Samples</div>
+            </div>
+            <span id="badgeTrend" class="status-badge violet">10-Pt Window</span>
+          </div>
+
+          <div class="trend-canvas-box">
+            <svg id="trendSvg" class="trend-svg" viewBox="0 0 260 82" preserveAspectRatio="none" role="img" aria-label="Filter Health Score Trend">
+              <!-- Threshold reference lines: 75% (y=23) and 45% (y=46.4) -->
+              <line x1="0" y1="23" x2="260" y2="23" stroke="#2DE5D1" stroke-opacity="0.28" stroke-width="1" stroke-dasharray="3 3" />
+              <line x1="0" y1="46.4" x2="260" y2="46.4" stroke="#FF4D6D" stroke-opacity="0.28" stroke-width="1" stroke-dasharray="3 3" />
+              <!-- Sparkline polyline and sample markers updated via JS -->
+              <polyline id="trendLine" fill="none" stroke="#2DE5D1" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" points="" />
+              <g id="trendDots"></g>
+            </svg>
+          </div>
+
+          <div class="trend-footer mono">
+            <span>Range: <span id="trendMinMax" class="trend-stat-val">--</span></span>
+            <span>Latest: <span id="trendLatest" class="trend-stat-val">--%</span></span>
+          </div>
+        </article>
+
+      </section>
+    </div>
+
+    <!-- 6. BOTTOM TELEMETRY FOOTER BAR -->
+    <footer class="footer-bar" aria-label="Telemetry Metadata">
+      <div class="footer-group">
+        <div class="meta-item">
+          <span class="meta-key">Broker:</span>
+          <span id="footBroker" class="meta-val">wss://broker.emqx.io:8084/mqtt</span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-key">Topic:</span>
+          <span id="footTopic" class="meta-val">mbr/etp/telemetry</span>
+        </div>
+      </div>
+
+      <div class="footer-group">
+        <div class="meta-item">
+          <span class="meta-key">Packets:</span>
+          <span id="footPackets" class="meta-val">0</span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-key">Sampling:</span>
+          <span class="meta-val">1 Hz / 30s Window</span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-key">Last Update:</span>
+          <span id="footTime" class="meta-val">--:--:--</span>
+        </div>
+      </div>
+    </footer>
+
+  </main>
+
+  <!-- =========================================================================
+       APPLICATION LOGIC: SPEEDTEST GAUGE, 3 RANDOMIZED CASES & LIVE CLOUD MQTT
+       ========================================================================= -->
+  <script>
+    (function () {
+      "use strict";
+
+      /* -----------------------------------------------------------------------
+         1. CONSTANTS, PROFILES & APPLICATION STATE
+         ----------------------------------------------------------------------- */
+      const STORAGE_KEY = "mbr_speedtest_mqtt_cfg_v1";
+      const DEFAULT_MQTT = {
+        brokerUrl: "wss://broker.emqx.io:8084/mqtt",
+        topic: "mbr/etp/telemetry",
+        clientId: ""
+      };
+
+      // Exact 250-degree arc length for r = 102: 2 * PI * 102 * (250 / 360)
+      const GAUGE_ARC_LEN = 445.06;
+      const MAX_TREND_POINTS = 10;
+
+      // Correlated MBR Operating Profiles for Faculty Presentation
+      const CASE_PROFILES = {
+        normal: {
+          temp:   { min: 25.8, max: 28.4, step: 0.45 },
+          ph:     { min: 6.95, max: 7.55, step: 0.14 },
+          tds:    { min: 195,  max: 315,  step: 26 },
+          turb:   { min: 2.2,  max: 9.8,  step: 1.9 },
+          flow:   { min: 2.02, max: 2.48, step: 0.11 },
+          health: { min: 82,   max: 96,   step: 4 },
+          state: "Healthy",
+          alert: "NORMAL"
+        },
+        warning: {
+          temp:   { min: 28.2, max: 30.9, step: 0.55 },
+          ph:     { min: 6.15, max: 6.68, step: 0.13 },
+          tds:    { min: 530,  max: 715,  step: 38 },
+          turb:   { min: 33.0, max: 58.0, step: 5.5 },
+          flow:   { min: 1.12, max: 1.52, step: 0.10 },
+          health: { min: 50,   max: 69,   step: 5 },
+          state: "Partial Fouling",
+          alert: "WARNING"
+        },
+        critical: {
+          temp:   { min: 30.8, max: 34.2, step: 0.65 },
+          ph:     { min: 5.20, max: 5.92, step: 0.16 },
+          tds:    { min: 810,  max: 985,  step: 36 },
+          turb:   { min: 76.0, max: 116.0, step: 8.5 },
+          flow:   { min: 0.32, max: 0.74, step: 0.10 },
+          health: { min: 16,   max: 37,   step: 5 },
+          state: "Fouled",
+          alert: "CRITICAL"
+        }
+      };
+
+      let activeMode = "normal"; // 'normal' | 'warning' | 'critical' | 'mqtt'
+      let simTimer = null;
+      let lastSimValues = null;
+      let trendHistory = [];
+      let packetCount = 0;
+
+      let mqttClient = null;
+      let mqttConfig = loadMqttConfig();
+
+      /* -----------------------------------------------------------------------
+         2. DOM ELEMENT REFERENCES
+         ----------------------------------------------------------------------- */
+      const el = {
+        mqttDot: document.getElementById("mqttDot"),
+        mqttStatusLabel: document.getElementById("mqttStatusLabel"),
+        btnMqttConfig: document.getElementById("btnMqttConfig"),
+        mqttDrawer: document.getElementById("mqttDrawer"),
+        mqttForm: document.getElementById("mqttForm"),
+        inputBroker: document.getElementById("inputBroker"),
+        inputTopic: document.getElementById("inputTopic"),
+        inputClientId: document.getElementById("inputClientId"),
+        btnDisconnectMqtt: document.getElementById("btnDisconnectMqtt"),
+        mqttFeedback: document.getElementById("mqttFeedback"),
+
+        segButtons: Array.prototype.slice.call(document.querySelectorAll(".seg-btn")),
+        btnNewSample: document.getElementById("btnNewSample"),
+
+        alertBanner: document.getElementById("alertBanner"),
+        alertPill: document.getElementById("alertPill"),
+        alertMessage: document.getElementById("alertMessage"),
+        bannerTime: document.getElementById("bannerTime"),
+
+        gaugeTicks: document.getElementById("gaugeTicks"),
+        gaugeArc: document.getElementById("gaugeArc"),
+        gaugePct: document.getElementById("gaugePct"),
+        gaugeSubLabel: document.getElementById("gaugeSubLabel"),
+
+        valAiState: document.getElementById("valAiState"),
+        valRisk: document.getElementById("valRisk"),
+        valWindow: document.getElementById("valWindow"),
+
+        legendNormal: document.getElementById("legendNormal"),
+        legendWarning: document.getElementById("legendWarning"),
+        legendCritical: document.getElementById("legendCritical"),
+
+        valTemp: document.getElementById("valTemp"),
+        barTemp: document.getElementById("barTemp"),
+        badgeTemp: document.getElementById("badgeTemp"),
+
+        valPh: document.getElementById("valPh"),
+        barPh: document.getElementById("barPh"),
+        badgePh: document.getElementById("badgePh"),
+
+        valTds: document.getElementById("valTds"),
+        barTds: document.getElementById("barTds"),
+        badgeTds: document.getElementById("badgeTds"),
+
+        valTurb: document.getElementById("valTurb"),
+        barTurb: document.getElementById("barTurb"),
+        badgeTurb: document.getElementById("badgeTurb"),
+
+        valFlow: document.getElementById("valFlow"),
+        barFlow: document.getElementById("barFlow"),
+        badgeFlow: document.getElementById("badgeFlow"),
+
+        trendLine: document.getElementById("trendLine"),
+        trendDots: document.getElementById("trendDots"),
+        trendMinMax: document.getElementById("trendMinMax"),
+        trendLatest: document.getElementById("trendLatest"),
+        badgeTrend: document.getElementById("badgeTrend"),
+
+        footBroker: document.getElementById("footBroker"),
+        footTopic: document.getElementById("footTopic"),
+        footPackets: document.getElementById("footPackets"),
+        footTime: document.getElementById("footTime")
+      };
+
+      /* -----------------------------------------------------------------------
+         3. UTILITY FUNCTIONS
+         ----------------------------------------------------------------------- */
+      function loadMqttConfig() {
+        try {
+          const saved = window.localStorage.getItem(STORAGE_KEY);
+          if (!saved) return Object.assign({}, DEFAULT_MQTT);
+          const parsed = JSON.parse(saved);
+          return {
+            brokerUrl: (parsed.brokerUrl && String(parsed.brokerUrl).trim()) || DEFAULT_MQTT.brokerUrl,
+            topic: (parsed.topic && String(parsed.topic).trim()) || DEFAULT_MQTT.topic,
+            clientId: parsed.clientId ? String(parsed.clientId).trim() : ""
+          };
+        } catch (err) {
+          return Object.assign({}, DEFAULT_MQTT);
+        }
+      }
+
+      function saveMqttConfig(cfg) {
+        try {
+          window.localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
+        } catch (err) {
+          // Ignore storage restrictions in sandboxed environments
+        }
+      }
+
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function randBetween(min, max) {
+        return min + Math.random() * (max - min);
+      }
+
+      function parseNum(v) {
+        if (v === null || v === undefined || v === "") return null;
+        const n = Number(v);
+        return Number.isFinite(n) ? n : null;
+      }
+
+      function getNowClock() {
+        return new Date().toTimeString().slice(0, 8);
+      }
+
+      function setMqttPill(label, dotClass) {
+        el.mqttStatusLabel.textContent = label;
+        el.mqttDot.className = "mqtt-dot " + dotClass;
+      }
+
+      function setFeedback(text, tone) {
+        el.mqttFeedback.textContent = text;
+        el.mqttFeedback.className = "drawer-feedback" + (tone ? " " + tone : "");
+      }
+
+      function setBadge(node, label, level) {
+        node.textContent = label;
+        node.className = "status-badge" + (level ? " " + level : "");
+      }
+
+      /* -----------------------------------------------------------------------
+         4. BUILD 250-DEGREE SPEEDTEST-STYLE CALIBRATED GAUGE TICKS
+         ----------------------------------------------------------------------- */
+      function buildGaugeTicks() {
+        const svgNS = "http://www.w3.org/2000/svg";
+        const cx = 160;
+        const cy = 158;
+        const rMajorIn = 115;
+        const rMajorOut = 124;
+        const rMinorIn = 117;
+        const rMinorOut = 122;
+        const rLabel = 138;
+
+        el.gaugeTicks.innerHTML = "";
+
+        for (let pct = 0; pct <= 100; pct += 5) {
+          const deg = 145 + (pct / 100) * 250;
+          const rad = (deg * Math.PI) / 180;
+          const isMajor = pct % 25 === 0;
+
+          const r1 = isMajor ? rMajorIn : rMinorIn;
+          const r2 = isMajor ? rMajorOut : rMinorOut;
+
+          const line = document.createElementNS(svgNS, "line");
+          line.setAttribute("x1", (cx + r1 * Math.cos(rad)).toFixed(2));
+          line.setAttribute("y1", (cy + r1 * Math.sin(rad)).toFixed(2));
+          line.setAttribute("x2", (cx + r2 * Math.cos(rad)).toFixed(2));
+          line.setAttribute("y2", (cy + r2 * Math.sin(rad)).toFixed(2));
+          line.setAttribute("stroke", isMajor ? "#9193A8" : "#3A3E63");
+          line.setAttribute("stroke-width", isMajor ? "2" : "1.2");
+          line.setAttribute("stroke-linecap", "round");
+          el.gaugeTicks.appendChild(line);
+
+          if (isMajor) {
+            const txt = document.createElementNS(svgNS, "text");
+            txt.setAttribute("x", (cx + rLabel * Math.cos(rad)).toFixed(2));
+            txt.setAttribute("y", (cy + rLabel * Math.sin(rad)).toFixed(2));
+            txt.setAttribute("class", "gauge-tick-text");
+            txt.textContent = String(pct);
+            el.gaugeTicks.appendChild(txt);
+          }
+        }
+      }
+
+      /* -----------------------------------------------------------------------
+         5. RENDER FILTER HEALTH TREND SPARKLINE (LAST 10 READINGS)
+         ----------------------------------------------------------------------- */
+      function renderTrendSparkline() {
+        const svgNS = "http://www.w3.org/2000/svg";
+        el.trendDots.innerHTML = "";
+
+        if (trendHistory.length === 0) {
+          el.trendLine.setAttribute("points", "");
+          el.trendMinMax.textContent = "--";
+          el.trendLatest.textContent = "--%";
+          setBadge(el.badgeTrend, "Standby", "");
+          return;
+        }
+
+        const width = 260;
+        const padX = 8;
+        const padTop = 7;
+        const padBot = 7;
+        const plotW = width - padX * 2;
+        const plotH = 82 - padTop - padBot;
+
+        const latest = trendHistory[trendHistory.length - 1];
+        const minVal = Math.min.apply(null, trendHistory);
+        const maxVal = Math.max.apply(null, trendHistory);
+
+        let strokeColor = "#2DE5D1";
+        let badgeLevel = "optimal";
+        if (latest < 45) {
+          strokeColor = "#FF4D6D";
+          badgeLevel = "alert";
+        } else if (latest < 75) {
+          strokeColor = "#FFB547";
+          badgeLevel = "elevated";
+        }
+
+        el.trendLine.setAttribute("stroke", strokeColor);
+        setBadge(el.badgeTrend, trendHistory.length + "-Pt Trend", badgeLevel);
+
+        const coords = [];
+        const denom = Math.max(1, trendHistory.length - 1);
+
+        for (let i = 0; i < trendHistory.length; i++) {
+          const v = clamp(trendHistory[i], 0, 100);
+          const x = trendHistory.length === 1 ? width / 2 : padX + (i / denom) * plotW;
+          const y = padTop + (1 - v / 100) * plotH;
+          coords.push(x.toFixed(1) + "," + y.toFixed(1));
+
+          const dot = document.createElementNS(svgNS, "circle");
+          const isLast = i === trendHistory.length - 1;
+          dot.setAttribute("cx", x.toFixed(1));
+          dot.setAttribute("cy", y.toFixed(1));
+          dot.setAttribute("r", isLast ? "3.6" : "2.1");
+          dot.setAttribute("fill", isLast ? "#F4F6FA" : strokeColor);
+          if (isLast) {
+            dot.setAttribute("stroke", strokeColor);
+            dot.setAttribute("stroke-width", "1.8");
+          }
+          el.trendDots.appendChild(dot);
+        }
+
+        el.trendLine.setAttribute("points", coords.join(" "));
+        el.trendMinMax.textContent = minVal + "% - " + maxVal + "%";
+        el.trendLatest.textContent = latest + "%";
+      }
+
+      /* -----------------------------------------------------------------------
+         6. STANDBY RESET (USED WHEN SWITCHING TO LIVE CLOUD MQTT BEFORE DATA)
+         ----------------------------------------------------------------------- */
+      function clearLegendStates() {
+        el.legendNormal.className = "legend-row";
+        el.legendWarning.className = "legend-row";
+        el.legendCritical.className = "legend-row";
+      }
+
+      function renderStandbyState() {
+        clearLegendStates();
+        trendHistory = [];
+        renderTrendSparkline();
+
+        el.alertBanner.className = "alert-banner standby";
+        el.alertPill.textContent = "STANDBY";
+        el.alertMessage.textContent = "AWAITING ESP32 CLOUD TELEMETRY — Connect to MQTT broker and publish JSON payload.";
+        el.bannerTime.textContent = "--:--:--";
+
+        el.gaugeArc.style.strokeDashoffset = GAUGE_ARC_LEN.toFixed(2);
+        el.gaugeArc.setAttribute("stroke", "#9193A8");
+        el.gaugePct.textContent = "--%";
+        el.gaugeSubLabel.textContent = "AWAITING DATA";
+
+        el.valAiState.textContent = "--";
+        el.valAiState.className = "ai-box-val standby";
+        el.valRisk.textContent = "--%";
+        el.valRisk.className = "ai-box-val mono standby";
+        el.valWindow.textContent = "Waiting 0/30";
+        el.valWindow.className = "ai-box-val mono standby";
+
+        const cards = [
+          { val: el.valTemp, bar: el.barTemp, badge: el.badgeTemp },
+          { val: el.valPh,   bar: el.barPh,   badge: el.badgePh },
+          { val: el.valTds,  bar: el.barTds,  badge: el.badgeTds },
+          { val: el.valTurb, bar: el.barTurb, badge: el.badgeTurb },
+          { val: el.valFlow, bar: el.barFlow, badge: el.badgeFlow }
+        ];
+
+        cards.forEach(function (c) {
+          c.val.textContent = "--";
+          c.bar.style.width = "0%";
+          c.bar.style.backgroundColor = "#9193A8";
+          setBadge(c.badge, "Standby", "");
+        });
+      }
+
+      /* -----------------------------------------------------------------------
+         7. TELEMETRY RENDERER (WORKS FOR ALL 3 CASES & LIVE MQTT JSON)
+         ----------------------------------------------------------------------- */
+      function renderTelemetry(data, countPacket) {
+        if (!data || typeof data !== "object") return;
+
+        const clock = getNowClock();
+        el.bannerTime.textContent = clock;
+        el.footTime.textContent = clock;
+
+        if (countPacket) {
+          packetCount += 1;
+          el.footPackets.textContent = String(packetCount);
+        }
+
+        // --- Window Ready State ---
+        let windowReady = true;
+        if (data.window_ready !== undefined && data.window_ready !== null) {
+          const wr = data.window_ready;
+          windowReady = (wr === true || wr === 1 || wr === "1" || String(wr).toLowerCase() === "true");
+          el.valWindow.textContent = windowReady ? "Ready 30/30" : "Buffering";
+          el.valWindow.className = "ai-box-val mono " + (windowReady ? "violet" : "standby");
+        } else if (parseNum(data.health) !== null) {
+          el.valWindow.textContent = "Ready 30/30";
+          el.valWindow.className = "ai-box-val mono violet";
+        }
+
+        // --- Membrane Filter Health Gauge & Alert Banner ---
+        const healthNum = parseNum(data.health);
+        let riskNum = parseNum(data.risk);
+        if (riskNum !== null && riskNum > 0 && riskNum <= 1 && (healthNum === null || healthNum > 1)) {
+          riskNum = riskNum * 100;
+        }
+
+        clearLegendStates();
+
+        if (!windowReady) {
+          el.gaugeArc.style.strokeDashoffset = GAUGE_ARC_LEN.toFixed(2);
+          el.gaugeArc.setAttribute("stroke", "#9193A8");
+          el.gaugePct.textContent = "--%";
+          el.gaugeSubLabel.textContent = "BUFFERING 30S";
+
+          el.valAiState.textContent = "Buffering";
+          el.valAiState.className = "ai-box-val standby";
+          el.valRisk.textContent = "--%";
+          el.valRisk.className = "ai-box-val mono standby";
+
+          el.alertBanner.className = "alert-banner standby";
+          el.alertPill.textContent = "BUFFERING";
+          el.alertMessage.textContent = "AWAITING ESP32 CLOUD TELEMETRY — Filling 30-second sliding sensor window.";
+        } else if (healthNum !== null) {
+          const healthPct = clamp(Math.round(healthNum), 0, 100);
+          const derivedRisk = riskNum !== null ? clamp(Math.round(riskNum), 0, 100) : (100 - healthPct);
+          const offset = GAUGE_ARC_LEN * (1 - healthPct / 100);
+
+          el.gaugeArc.style.strokeDashoffset = offset.toFixed(2);
+          el.gaugePct.textContent = healthPct + "%";
+          el.gaugeSubLabel.textContent = "FILTER HEALTH SCORE";
+          el.valRisk.textContent = derivedRisk + "%";
+
+          // Append to 10-point trend sparkline
+          trendHistory.push(healthPct);
+          if (trendHistory.length > MAX_TREND_POINTS) {
+            trendHistory.shift();
+          }
+          renderTrendSparkline();
+
+          // Resolve alert tier
+          const rawAlert = data.alert ? String(data.alert).trim().toUpperCase() : "";
+          let tier = "normal";
+          if (rawAlert === "CRITICAL" || (rawAlert === "" && healthPct < 45)) {
+            tier = "critical";
+          } else if (rawAlert === "WARNING" || (rawAlert === "" && healthPct < 75)) {
+            tier = "warning";
+          } else if (rawAlert === "NORMAL") {
+            tier = "normal";
+          } else if (healthPct < 45) {
+            tier = "critical";
+          } else if (healthPct < 75) {
+            tier = "warning";
+          }
+
+          const stateText = (data.state && String(data.state).trim())
+            ? String(data.state).trim()
+            : (tier === "critical" ? "Fouled" : tier === "warning" ? "Partial Fouling" : "Healthy");
+
+          el.valAiState.textContent = stateText;
+          el.valAiState.className = "ai-box-val " + tier;
+          el.valRisk.className = "ai-box-val mono " + tier;
+
+          if (tier === "critical") {
+            el.gaugeArc.setAttribute("stroke", "#FF4D6D");
+            el.legendCritical.className = "legend-row active-critical";
+            el.alertBanner.className = "alert-banner critical";
+            el.alertPill.textContent = "CRITICAL";
+            el.alertMessage.textContent = "MEMBRANE STATUS: CRITICAL FOULING — Severe membrane resistance and quality degradation. Immediate cleaning required.";
+          } else if (tier === "warning") {
+            el.gaugeArc.setAttribute("stroke", "#FFB547");
+            el.legendWarning.className = "legend-row active-warning";
+            el.alertBanner.className = "alert-banner warning";
+            el.alertPill.textContent = "WARNING";
+            el.alertMessage.textContent = "MEMBRANE STATUS: EARLY FOULING WARNING — Gradual turbidity rise and flow reduction detected. Schedule preventive backwash.";
+          } else {
+            el.gaugeArc.setAttribute("stroke", "#2DE5D1");
+            el.legendNormal.className = "legend-row active-normal";
+            el.alertBanner.className = "alert-banner normal";
+            el.alertPill.textContent = "NORMAL";
+            el.alertMessage.textContent = "MEMBRANE STATUS: NORMAL — Water quality within compliance limits. Standard filtration operating.";
+          }
+        }
+
+        // --- 5 Water Quality & Permeate Flow Parameters ---
+
+        // 1. Temperature (0 - 50 C, Optimal: 20 - 30 C)
+        const temp = parseNum(data.temp);
+        if (temp !== null) {
+          el.valTemp.textContent = temp.toFixed(1);
+          el.barTemp.style.width = clamp((temp / 50) * 100, 0, 100).toFixed(1) + "%";
+          if (temp >= 20 && temp <= 30) {
+            el.barTemp.style.backgroundColor = "#1CBFFF";
+            setBadge(el.badgeTemp, "Optimal", "optimal");
+          } else if ((temp >= 15 && temp < 20) || (temp > 30 && temp <= 32)) {
+            el.barTemp.style.backgroundColor = "#FFB547";
+            setBadge(el.badgeTemp, "Elevated", "elevated");
+          } else {
+            el.barTemp.style.backgroundColor = "#FF4D6D";
+            setBadge(el.badgeTemp, "Alert", "alert");
+          }
+        }
+
+        // 2. pH Level (0 - 14 pH, Optimal: 6.5 - 8.5 pH)
+        const ph = parseNum(data.ph);
+        if (ph !== null) {
+          el.valPh.textContent = ph.toFixed(2);
+          el.barPh.style.width = clamp((ph / 14) * 100, 0, 100).toFixed(1) + "%";
+          if (ph >= 6.5 && ph <= 8.5) {
+            el.barPh.style.backgroundColor = "#2DE5D1";
+            setBadge(el.badgePh, "Optimal", "optimal");
+          } else if ((ph >= 6.0 && ph < 6.5) || (ph > 8.5 && ph <= 9.0)) {
+            el.barPh.style.backgroundColor = "#FFB547";
+            setBadge(el.badgePh, "Elevated", "elevated");
+          } else {
+            el.barPh.style.backgroundColor = "#FF4D6D";
+            setBadge(el.badgePh, "Alert", "alert");
+          }
+        }
+
+        // 3. Conductivity / TDS (0 - 1000 ppm, Optimal: < 400 ppm)
+        const tds = parseNum(data.tds);
+        if (tds !== null) {
+          el.valTds.textContent = String(Math.round(tds));
+          el.barTds.style.width = clamp((tds / 1000) * 100, 0, 100).toFixed(1) + "%";
+          if (tds < 400) {
+            el.barTds.style.backgroundColor = "#1CBFFF";
+            setBadge(el.badgeTds, "Optimal", "optimal");
+          } else if (tds <= 750) {
+            el.barTds.style.backgroundColor = "#FFB547";
+            setBadge(el.badgeTds, "Elevated", "elevated");
+          } else {
+            el.barTds.style.backgroundColor = "#FF4D6D";
+            setBadge(el.badgeTds, "Alert", "alert");
+          }
+        }
+
+        // 4. Turbidity (0 - 120 NTU, Optimal: < 15 NTU)
+        const turb = parseNum(data.turb);
+        if (turb !== null) {
+          el.valTurb.textContent = turb.toFixed(1);
+          el.barTurb.style.width = clamp((turb / 120) * 100, 0, 100).toFixed(1) + "%";
+          if (turb < 15) {
+            el.barTurb.style.backgroundColor = "#2DE5D1";
+            setBadge(el.badgeTurb, "Optimal", "optimal");
+          } else if (turb <= 65) {
+            el.barTurb.style.backgroundColor = "#FFB547";
+            setBadge(el.badgeTurb, "Elevated", "elevated");
+          } else {
+            el.barTurb.style.backgroundColor = "#FF4D6D";
+            setBadge(el.badgeTurb, "Alert", "alert");
+          }
+        }
+
+        // 5. Post-Filter Flow Rate (0 - 3.0 L/min, Optimal: > 1.8 L/min)
+        const flow = parseNum(data.flow);
+        if (flow !== null) {
+          el.valFlow.textContent = flow.toFixed(2);
+          el.barFlow.style.width = clamp((flow / 3.0) * 100, 0, 100).toFixed(1) + "%";
+          if (flow > 1.8) {
+            el.barFlow.style.backgroundColor = "#2DE5D1";
+            setBadge(el.badgeFlow, "Optimal", "optimal");
+          } else if (flow >= 1.0) {
+            el.barFlow.style.backgroundColor = "#FFB547";
+            setBadge(el.badgeFlow, "Elevated", "elevated");
+          } else {
+            el.barFlow.style.backgroundColor = "#FF4D6D";
+            setBadge(el.badgeFlow, "Alert", "alert");
+          }
+        }
+      }
+
+      /* -----------------------------------------------------------------------
+         8. REALISTIC RANDOMIZED VALUES ENGINE (BOUNDED RANDOM WALK + JITTER)
+         Ensures consecutive samples visibly differ while staying physically
+         correlated within each case's specified bounds.
+         ----------------------------------------------------------------------- */
+      function walkBounded(prev, spec, bias) {
+        if (prev === null || prev === undefined) {
+          return randBetween(spec.min, spec.max);
+        }
+        // Guarantee noticeable, realistic movement on every tick
+        let delta = (Math.random() * 2 - 1) * spec.step + (bias || 0) * spec.step * 0.35;
+        if (Math.abs(delta) < spec.step * 0.22) {
+          delta = (delta >= 0 ? 1 : -1) * spec.step * 0.28;
+        }
+        let next = prev + delta;
+        if (next > spec.max) {
+          next = spec.max - Math.random() * spec.step * 0.45;
+        } else if (next < spec.min) {
+          next = spec.min + Math.random() * spec.step * 0.45;
+        }
+        return clamp(next, spec.min, spec.max);
+      }
+
+      function generateCaseSample(modeKey) {
+        const p = CASE_PROFILES[modeKey];
+        if (!p) return null;
+
+        // Shared fouling stress jitter (-1 to +1) correlates turbidity, TDS, flow, and health
+        const stress = Math.random() * 2 - 1;
+        const prev = lastSimValues;
+
+        const temp = Number(walkBounded(prev ? prev.temp : null, p.temp, stress * 0.4).toFixed(1));
+        const ph   = Number(walkBounded(prev ? prev.ph   : null, p.ph,  -stress * 0.5).toFixed(2));
+        const tds  = Math.round(walkBounded(prev ? prev.tds  : null, p.tds,  stress * 0.6));
+        const turb = Number(walkBounded(prev ? prev.turb : null, p.turb, stress * 0.7).toFixed(1));
+        const flow = Number(walkBounded(prev ? prev.flow : null, p.flow, -stress * 0.7).toFixed(2));
+
+        // Compute correlated health within the profile bounds and ensure fresh variation
+        const turbNorm = (turb - p.turb.min) / Math.max(0.01, p.turb.max - p.turb.min);
+        const flowNorm = (flow - p.flow.min) / Math.max(0.01, p.flow.max - p.flow.min);
+        const healthTarget = p.health.min + ((1 - turbNorm) * 0.55 + flowNorm * 0.45) * (p.health.max - p.health.min);
+        let health = Math.round(clamp(healthTarget + (Math.random() * 4 - 2), p.health.min, p.health.max));
+
+        if (prev && health === prev.health) {
+          health = clamp(health + (Math.random() > 0.5 ? 1 : -1) * Math.ceil(Math.random() * 2), p.health.min, p.health.max);
+        }
+
+        const sample = {
+          temp: temp,
+          ph: ph,
+          tds: tds,
+          turb: turb,
+          flow: flow,
+          health: health,
+          risk: 100 - health,
+          state: p.state,
+          alert: p.alert,
+          window_ready: 1
+        };
+
+        lastSimValues = sample;
+        return sample;
+      }
+
+      function stopSimLoop() {
+        if (simTimer !== null) {
+          clearInterval(simTimer);
+          simTimer = null;
+        }
+      }
+
+      function startSimLoop(modeKey) {
+        stopSimLoop();
+        lastSimValues = null;
+        trendHistory = [];
+
+        // Pre-seed 6 realistic prior window points so the trend sparkline displays immediately
+        for (let i = 0; i < 6; i++) {
+          const seed = generateCaseSample(modeKey);
+          if (seed) trendHistory.push(seed.health);
+        }
+
+        // Emit first visible sample immediately
+        const firstSample = generateCaseSample(modeKey);
+        if (firstSample) {
+          renderTelemetry(firstSample, true);
+        }
+
+        // Update with a freshly differing sample every 2 seconds
+        simTimer = setInterval(function () {
+          if (activeMode !== modeKey) return;
+          const nextSample = generateCaseSample(modeKey);
+          if (nextSample) {
+            renderTelemetry(nextSample, true);
+          }
+        }, 2000);
+      }
+
+      /* -----------------------------------------------------------------------
+         9. LIVE CLOUD MQTT WEBSOCKET CLIENT (SAFE OFFLINE FALLBACK)
+         ----------------------------------------------------------------------- */
+      function syncFooterConfig() {
+        el.footBroker.textContent = mqttConfig.brokerUrl;
+        el.footTopic.textContent = mqttConfig.topic;
+      }
+
+      function disconnectMqtt(manual) {
+        if (mqttClient) {
+          try {
+            mqttClient.removeAllListeners();
+            mqttClient.end(true);
+          } catch (err) {
+            // Safe client teardown
+          }
+          mqttClient = null;
+        }
+
+        if (activeMode === "mqtt") {
+          setMqttPill("Disconnected", "disconnected");
+        } else {
+          setMqttPill("Standby", "standby");
+        }
+
+        if (manual) {
+          setFeedback("Disconnected from cloud MQTT broker.", "warn");
+        }
+      }
+
+      function connectMqtt(cfg) {
+        disconnectMqtt(false);
+
+        mqttConfig = {
+          brokerUrl: cfg.brokerUrl.trim(),
+          topic: cfg.topic.trim(),
+          clientId: cfg.clientId ? cfg.clientId.trim() : ""
+        };
+        saveMqttConfig(mqttConfig);
+        syncFooterConfig();
+
+        if (!mqttConfig.brokerUrl || !mqttConfig.topic) {
+          setMqttPill("Disconnected", "disconnected");
+          setFeedback("WebSocket Broker URL and Topic are required.", "err");
+          return;
+        }
+
+        if (typeof window.mqtt === "undefined" || typeof window.mqtt.connect !== "function") {
+          setMqttPill("Disconnected", "disconnected");
+          setFeedback("MQTT.js library unavailable (offline mode). Presentation cases remain fully operational.", "warn");
+          return;
+        }
+
+        setMqttPill("Connecting...", "connecting");
+        setFeedback("Connecting to " + mqttConfig.brokerUrl + " ...", "");
+
+        const options = {
+          clientId: mqttConfig.clientId || ("mbr_console_" + Math.random().toString(16).slice(2, 10)),
+          clean: true,
+          connectTimeout: 8000,
+          reconnectPeriod: 4000
+        };
+
+        try {
+          mqttClient = window.mqtt.connect(mqttConfig.brokerUrl, options);
+        } catch (err) {
+          setMqttPill("Disconnected", "disconnected");
+          setFeedback("Invalid WebSocket URL: " + err.message, "err");
+          return;
+        }
+
+        mqttClient.on("connect", function () {
+          setMqttPill("Connected", "connected");
+          setFeedback("Connected. Subscribing to " + mqttConfig.topic + " ...", "ok");
+
+          mqttClient.subscribe(mqttConfig.topic, { qos: 0 }, function (subErr) {
+            if (subErr) {
+              setFeedback("Subscription failed: " + subErr.message, "err");
+            } else {
+              setFeedback("Live subscription active on topic: " + mqttConfig.topic, "ok");
+            }
+          });
+        });
+
+        mqttClient.on("reconnect", function () {
+          setMqttPill("Connecting...", "connecting");
+          setFeedback("Connection interrupted. Attempting to reconnect...", "warn");
+        });
+
+        mqttClient.on("offline", function () {
+          setMqttPill("Disconnected", "disconnected");
+        });
+
+        mqttClient.on("close", function () {
+          if (mqttClient && !mqttClient.reconnecting) {
+            setMqttPill("Disconnected", "disconnected");
+          }
+        });
+
+        mqttClient.on("error", function (err) {
+          setFeedback("MQTT Error: " + (err && err.message ? err.message : "Broker unreachable"), "err");
+        });
+
+        mqttClient.on("message", function (topic, payload) {
+          if (activeMode !== "mqtt") return;
+          try {
+            const parsed = JSON.parse(payload.toString());
+            if (parsed && typeof parsed === "object") {
+              renderTelemetry(parsed, true);
+            }
+          } catch (parseErr) {
+            // Safely ignore malformed non-JSON messages
+            setFeedback("Ignored malformed payload received on " + topic + ".", "warn");
+          }
+        });
+      }
+
+      /* -----------------------------------------------------------------------
+         10. SCENARIO MODE SWITCHING & UI EVENTS
+         ----------------------------------------------------------------------- */
+      function setActiveMode(mode) {
+        activeMode = mode;
+
+        // Update segmented control visual states
+        el.segButtons.forEach(function (btn) {
+          const btnMode = btn.getAttribute("data-mode");
+          btn.className = "seg-btn";
+          btn.setAttribute("aria-selected", String(btnMode === mode));
+          if (btnMode === mode) {
+            btn.classList.add("active-" + mode);
+          }
+        });
+
+        if (mode === "mqtt") {
+          stopSimLoop();
+          el.btnNewSample.disabled = true;
+          renderStandbyState();
+          // Connect automatically if not already connected
+          if (!mqttClient || !mqttClient.connected) {
+            connectMqtt(mqttConfig);
+          } else {
+            setMqttPill("Connected", "connected");
+          }
+        } else {
+          el.btnNewSample.disabled = false;
+          if (!mqttClient || !mqttClient.connected) {
+            setMqttPill("Standby", "standby");
+          }
+          startSimLoop(mode);
+        }
+      }
+
+      function populateMqttForm() {
+        el.inputBroker.value = mqttConfig.brokerUrl;
+        el.inputTopic.value = mqttConfig.topic;
+        el.inputClientId.value = mqttConfig.clientId;
+      }
+
+      // Segmented condition selector clicks
+      el.segButtons.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          const nextMode = btn.getAttribute("data-mode");
+          if (nextMode) {
+            setActiveMode(nextMode);
+          }
+        });
+      });
+
+      // On-demand New Sample button
+      el.btnNewSample.addEventListener("click", function () {
+        if (activeMode === "mqtt") return;
+        const sample = generateCaseSample(activeMode);
+        if (sample) {
+          renderTelemetry(sample, true);
+        }
+      });
+
+      // Collapsible MQTT Config drawer toggle
+      el.btnMqttConfig.addEventListener("click", function () {
+        const isOpen = el.mqttDrawer.classList.toggle("visible");
+        el.btnMqttConfig.classList.toggle("open", isOpen);
+        el.btnMqttConfig.setAttribute("aria-expanded", String(isOpen));
+      });
+
+      // Connect Live MQTT form submit
+      el.mqttForm.addEventListener("submit", function (evt) {
+        evt.preventDefault();
+        mqttConfig = {
+          brokerUrl: el.inputBroker.value.trim(),
+          topic: el.inputTopic.value.trim(),
+          clientId: el.inputClientId.value.trim()
+        };
+        activeMode = "mqtt";
+        el.segButtons.forEach(function (btn) {
+          const isMqtt = btn.getAttribute("data-mode") === "mqtt";
+          btn.className = "seg-btn" + (isMqtt ? " active-mqtt" : "");
+          btn.setAttribute("aria-selected", String(isMqtt));
+        });
+        stopSimLoop();
+        el.btnNewSample.disabled = true;
+        renderStandbyState();
+        connectMqtt(mqttConfig);
+      });
+
+      // Disconnect MQTT button
+      el.btnDisconnectMqtt.addEventListener("click", function () {
+        disconnectMqtt(true);
+      });
+
+      /* -----------------------------------------------------------------------
+         11. INITIALIZATION ON DOM READY
+         ----------------------------------------------------------------------- */
+      window.addEventListener("DOMContentLoaded", function () {
+        buildGaugeTicks();
+        populateMqttForm();
+        syncFooterConfig();
+        setActiveMode("normal");
+      });
+    })();
+  </script>
+</body>
+</html>
